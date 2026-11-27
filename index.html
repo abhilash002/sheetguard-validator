@@ -1,0 +1,1396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SheetGuard — Serverless Excel Validator</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- SheetJS for client-side .xlsx / .xls / .csv parsing & multi-tab export -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+    /* Custom subtle scrollbars for data tables */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #f8fafc; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    @keyframes flashHighlight {
+      0% { box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.9); background-color: #e0e7ff; }
+      100% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0); }
+    }
+    .cell-flash { animation: flashHighlight 1.6s ease-out; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col antialiased">
+
+  <!-- Drag & Drop Full-Screen Overlay -->
+  <div id="dropOverlay" class="fixed inset-0 z-50 hidden bg-indigo-900/40 backdrop-blur-sm flex items-center justify-center p-6">
+    <div class="bg-white rounded-2xl shadow-2xl border-2 border-dashed border-indigo-500 p-10 max-w-md w-full text-center">
+      <div class="w-16 h-16 bg-indigo-50 text-indigo-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
+        <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+      </div>
+      <h3 class="text-xl font-bold text-slate-900">Drop your Excel or CSV file</h3>
+      <p class="text-sm text-slate-500 mt-2">Parsed 100% locally in your browser. Zero server uploads.</p>
+    </div>
+  </div>
+
+  <!-- Top Navigation Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <h1 class="text-lg font-bold text-slate-900 tracking-tight">SheetGuard</h1>
+            <span class="text-xs font-medium text-slate-400 hidden sm:inline">Serverless Excel Validator</span>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              100% Local &bull; Zero-Knowledge
+            </span>
+          </div>
+          <p id="activeFileName" class="text-xs text-slate-500 mt-0.5">Loaded: Enterprise_Invoices_Sample_150.xlsx</p>
+        </div>
+      </div>
+
+      <!-- Quick Action Buttons -->
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" class="hidden" />
+        <button id="btnUpload" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+          Upload .xlsx / .csv
+        </button>
+        <button id="btnLoadSample" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 transition cursor-pointer">
+          150-Row Sample
+        </button>
+        <button id="btnLoadStress" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+          15,000-Row Stress Test
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- KPI Summary Cards -->
+    <section class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Rows</p>
+        <p id="kpiTotalRows" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Clean Rows</p>
+        <p id="kpiCleanPct" class="text-2xl font-bold text-emerald-600 mt-1">0%</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Discrepancies</p>
+        <p id="kpiTotalErrors" class="text-2xl font-bold text-rose-600 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Missing Data</p>
+        <p id="kpiMissing" class="text-2xl font-bold text-amber-600 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Duplicates</p>
+        <p id="kpiDuplicates" class="text-2xl font-bold text-purple-600 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Format Errors</p>
+        <p id="kpiFormat" class="text-2xl font-bold text-rose-500 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm col-span-2 sm:col-span-1">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Scan Time</p>
+        <p id="kpiScanTime" class="text-2xl font-bold text-indigo-600 mt-1">0 ms</p>
+      </div>
+    </section>
+
+    <!-- Workspace Card -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+
+      <!-- Tab Bar & Export Controls -->
+      <div class="border-b border-slate-200 px-4 sm:px-6 pt-3 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60">
+        <nav class="flex items-center gap-1 -mb-px overflow-x-auto" aria-label="Tabs">
+          <button data-tab="clone" class="tab-btn px-4 py-3 text-sm font-semibold border-b-2 border-indigo-600 text-indigo-600 whitespace-nowrap cursor-pointer">
+            Cloned Sheet (Editable)
+          </button>
+          <button data-tab="report" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap cursor-pointer flex items-center gap-1.5">
+            Discrepancy Report
+            <span id="tabReportBadge" class="px-2 py-0.5 text-xs font-semibold rounded-full bg-rose-100 text-rose-700">0</span>
+          </button>
+          <button data-tab="original" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap cursor-pointer">
+            Original Snapshot
+          </button>
+          <button data-tab="schema" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-600 hover:text-slate-900 whitespace-nowrap cursor-pointer">
+            Schema Rules
+          </button>
+        </nav>
+
+        <!-- Export & Encryption Actions -->
+        <div class="flex items-center gap-2 pb-2.5">
+          <button id="btnExportXlsx" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+            Export Cloned .xlsx
+          </button>
+          <button id="btnOpenVault" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 shadow-sm transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+            Encrypt / Decrypt (.enc)
+          </button>
+        </div>
+      </div>
+
+      <!-- ==================== TAB 1: CLONED SHEET (EDITABLE) ==================== -->
+      <div id="panel-clone" class="tab-panel p-4 sm:p-6 space-y-4">
+        <!-- Toolbar: Filters, Search, Bulk Fixes -->
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <!-- Row Filter Pills -->
+            <div class="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+              <button data-clone-filter="all" class="clone-filter-btn px-3 py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-sm cursor-pointer">All Rows</button>
+              <button data-clone-filter="errors" class="clone-filter-btn px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Errors Only</button>
+              <button data-clone-filter="modified" class="clone-filter-btn px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Modified Only</button>
+            </div>
+            <!-- Search Input -->
+            <div class="relative">
+              <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+              <input id="cloneSearch" type="text" placeholder="Search any cell..." class="pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 w-48 sm:w-64" />
+            </div>
+          </div>
+
+          <!-- Bulk Fix Toolbar -->
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs text-slate-400 hidden xl:inline">Click any cell to edit inline &bull;</span>
+            <button id="btnBulkTrim" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition cursor-pointer">
+              Trim All Whitespace
+            </button>
+            <button id="btnBulkDedup" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100 transition cursor-pointer">
+              Drop Duplicate Rows
+            </button>
+            <button id="btnRevertClone" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition cursor-pointer">
+              Revert to Original
+            </button>
+          </div>
+        </div>
+
+        <!-- Editable Data Table -->
+        <div class="border border-slate-200 rounded-xl overflow-hidden">
+          <div class="overflow-x-auto max-h-[540px]">
+            <table class="min-w-full divide-y divide-slate-200 text-xs">
+              <thead id="cloneTableHead" class="bg-slate-50 sticky top-0 z-10"></thead>
+              <tbody id="cloneTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Pagination Footer -->
+        <div class="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+          <div class="flex items-center gap-2">
+            <span id="clonePageInfo">Showing 0–0 of 0 rows</span>
+            <select id="clonePageSize" class="border border-slate-300 rounded-md px-2 py-1 text-xs bg-white">
+              <option value="50">50 / page</option>
+              <option value="100">100 / page</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button id="clonePrevBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer">Previous</button>
+            <span id="clonePageNum" class="px-2 font-semibold text-slate-800">Page 1 / 1</span>
+            <button id="cloneNextBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer">Next</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== TAB 2: DISCREPANCY REPORT ==================== -->
+      <div id="panel-report" class="tab-panel hidden p-4 sm:p-6 space-y-5">
+        <!-- Column Breakdown Badges -->
+        <div class="bg-slate-50 rounded-xl border border-slate-200 p-4">
+          <h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Discrepancies by Column</h3>
+          <div id="columnBreakdownContainer" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <!-- Error Type Filter Pills -->
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <button data-err-filter="ALL" class="err-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold bg-indigo-600 text-white cursor-pointer">All Errors</button>
+            <button data-err-filter="MISSING_DATA" class="err-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 cursor-pointer">Missing Data</button>
+            <button data-err-filter="DUPLICATE" class="err-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100 cursor-pointer">Duplicates</button>
+            <button data-err-filter="FORMAT_ERROR" class="err-filter-btn px-3 py-1.5 rounded-full text-xs font-medium bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100 cursor-pointer">Format Errors</button>
+          </div>
+          <span id="reportCountLabel" class="text-xs text-slate-500 font-medium"></span>
+        </div>
+
+        <!-- Report Table -->
+        <div class="border border-slate-200 rounded-xl overflow-hidden">
+          <div class="overflow-x-auto max-h-[480px]">
+            <table class="min-w-full divide-y divide-slate-200 text-xs">
+              <thead class="bg-slate-50 sticky top-0 z-10">
+                <tr>
+                  <th class="px-4 py-3 text-left font-semibold text-slate-600">Excel Row</th>
+                  <th class="px-4 py-3 text-left font-semibold text-slate-600">Column</th>
+                  <th class="px-4 py-3 text-left font-semibold text-slate-600">Error Type</th>
+                  <th class="px-4 py-3 text-left font-semibold text-slate-600">Current Value</th>
+                  <th class="px-4 py-3 text-left font-semibold text-slate-600">Detailed Message</th>
+                  <th class="px-4 py-3 text-right font-semibold text-slate-600">Action</th>
+                </tr>
+              </thead>
+              <tbody id="reportTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Report Pagination -->
+        <div class="flex items-center justify-between text-xs text-slate-600">
+          <span id="reportPageInfo">Showing 0–0 of 0 discrepancies</span>
+          <div class="flex items-center gap-1.5">
+            <button id="reportPrevBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer">Previous</button>
+            <span id="reportPageNum" class="px-2 font-semibold text-slate-800">Page 1 / 1</span>
+            <button id="reportNextBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer">Next</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== TAB 3: ORIGINAL SNAPSHOT ==================== -->
+      <div id="panel-original" class="tab-panel hidden p-4 sm:p-6 space-y-4">
+        <div class="bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-semibold text-blue-900">Immutable Original Snapshot (Read-Only)</h3>
+            <p class="text-xs text-blue-700 mt-0.5">Your uploaded file is preserved untouched in memory. Compare your cloned edits below.</p>
+          </div>
+          <div id="diffSummaryBadge" class="inline-flex items-center gap-3 text-xs font-semibold bg-white px-3.5 py-2 rounded-lg border border-blue-200 text-slate-700">
+            <span>Cells Modified: <strong id="diffCellsCount" class="text-indigo-600">0</strong></span>
+            <span class="text-slate-300">|</span>
+            <span>Rows Removed: <strong id="diffRowsRemoved" class="text-rose-600">0</strong></span>
+          </div>
+        </div>
+
+        <div class="border border-slate-200 rounded-xl overflow-hidden">
+          <div class="overflow-x-auto max-h-[500px]">
+            <table class="min-w-full divide-y divide-slate-200 text-xs">
+              <thead id="origTableHead" class="bg-slate-50 sticky top-0 z-10"></thead>
+              <tbody id="origTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between text-xs text-slate-600">
+          <span id="origPageInfo">Showing 0–0 of 0 rows</span>
+          <div class="flex items-center gap-1.5">
+            <button id="origPrevBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer">Previous</button>
+            <span id="origPageNum" class="px-2 font-semibold text-slate-800">Page 1 / 1</span>
+            <button id="origNextBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer">Next</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== TAB 4: SCHEMA RULES ==================== -->
+      <div id="panel-schema" class="tab-panel hidden p-4 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-semibold text-slate-900">Validation Schema Rules</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Configure required fields, uniqueness constraints, data types, and custom Regex patterns per column.</p>
+          </div>
+          <button id="btnApplySchema" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm transition cursor-pointer">
+            Apply &amp; Re-Validate
+          </button>
+        </div>
+
+        <div class="border border-slate-200 rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-slate-200 text-xs">
+              <thead class="bg-slate-50">
+                <tr>
+                  <th class="px-4 py-3 text-left font-semibold text-slate-600">Column Name</th>
+                  <th class="px-4 py-3 text-center font-semibold text-slate-600">Required (No Blanks)</th>
+                  <th class="px-4 py-3 text-center font-semibold text-slate-600">Unique (No Duplicates)</th>
+                  <th class="px-4 py-3 text-left font-semibold text-slate-600">Data Type</th>
+                  <th class="px-4 py-3 text-left font-semibold text-slate-600">Custom Regex Pattern (Optional)</th>
+                </tr>
+              </thead>
+              <tbody id="schemaTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- ==================== ZERO-KNOWLEDGE ENCRYPTION / DECRYPTION MODAL ==================== -->
+  <div id="vaultModal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+          </div>
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">Zero-Knowledge AES-256-GCM Vault</h3>
+            <p class="text-[11px] text-slate-500">PBKDF2 (250,000 iterations) &bull; Random 16B Salt &bull; 12B IV</p>
+          </div>
+        </div>
+        <button id="btnCloseVault" class="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <!-- Modal Tabs -->
+      <div class="flex border-b border-slate-200 text-xs font-semibold">
+        <button data-vault-tab="encrypt" class="vault-tab-btn flex-1 py-3 text-center border-b-2 border-indigo-600 text-indigo-600 cursor-pointer">Encrypt &amp; Download (.enc)</button>
+        <button data-vault-tab="decrypt" class="vault-tab-btn flex-1 py-3 text-center border-b-2 border-transparent text-slate-500 hover:text-slate-800 cursor-pointer">Decrypt &amp; Verify (.enc)</button>
+      </div>
+
+      <!-- Encrypt Panel -->
+      <div id="vault-encrypt" class="p-6 space-y-4">
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Generates your 3-tab cloned Excel workbook in memory and encrypts the binary buffer locally using <strong>AES-256-GCM</strong> before downloading a <code class="bg-slate-100 px-1 py-0.5 rounded">.xlsx.enc</code> file.
+        </p>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">Encryption Passphrase</label>
+          <input id="encryptPassphrase" type="password" placeholder="Enter a strong passphrase..." class="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div id="encryptStatus" class="hidden text-xs rounded-lg p-3"></div>
+        <button id="btnRunEncrypt" class="w-full py-2.5 rounded-lg text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition cursor-pointer">
+          Encrypt &amp; Download .xlsx.enc
+        </button>
+      </div>
+
+      <!-- Decrypt Panel -->
+      <div id="vault-decrypt" class="hidden p-6 space-y-4">
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Select a <code class="bg-slate-100 px-1 py-0.5 rounded">.xlsx.enc</code> file previously encrypted by SheetGuard and enter its passphrase to decrypt and download the restored Excel workbook locally.
+        </p>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">Encrypted File (.enc)</label>
+          <input id="decryptFileInput" type="file" accept=".enc" class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">Decryption Passphrase</label>
+          <input id="decryptPassphrase" type="password" placeholder="Enter passphrase..." class="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div id="decryptStatus" class="hidden text-xs rounded-lg p-3"></div>
+        <button id="btnRunDecrypt" class="w-full py-2.5 rounded-lg text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition cursor-pointer">
+          Decrypt &amp; Download .xlsx
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ==================== APPLICATION SCRIPT ==================== -->
+  <script>
+    /**
+     * SheetGuard — Serverless Browser-Based Excel Validator & Cloner
+     * Architecture:
+     * 1. Immutable `originalRows` + mutable `clonedRows` (each row has a stable `_id` for tracking edits).
+     * 2. Single-pass O(N) Validation Engine with Map-based duplicate detection & pre-compiled regexes.
+     * 3. Paginated DOM rendering so 15,000+ rows stay responsive at 60 FPS.
+     * 4. Multi-tab SheetJS export + Native Web Crypto API (AES-256-GCM + PBKDF2).
+     */
+
+    const state = {
+      fileName: 'Enterprise_Invoices_Sample_150.xlsx',
+      headers: [],
+      originalRows: [],        // Immutable snapshot
+      clonedRows: [],          // Editable working copy
+      modifiedCells: new Set(),// Keys: `${row._id}:${colName}`
+      schema: [],              // Array of { name, required, unique, type, pattern }
+      report: {
+        totalRows: 0,
+        cleanRows: 0,
+        errorCount: 0,
+        summaryByType: { MISSING_DATA: 0, DUPLICATE: 0, FORMAT_ERROR: 0 },
+        summaryByColumn: {},
+        discrepancies: [],
+        cellErrorMap: new Map(), // Key: `${rowIndex}:${colName}` -> Discrepancy[]
+        errorRowSet: new Set(),  // Set of rowIndex (0-based in clonedRows)
+        scanTimeMs: 0
+      },
+      // UI View State
+      activeTab: 'clone',
+      cloneFilter: 'all',      // 'all' | 'errors' | 'modified'
+      cloneSearch: '',
+      clonePage: 1,
+      clonePageSize: 50,
+      reportFilter: 'ALL',     // 'ALL' | 'MISSING_DATA' | 'DUPLICATE' | 'FORMAT_ERROR'
+      reportPage: 1,
+      reportPageSize: 50,
+      origPage: 1,
+      origPageSize: 50,
+      flashTarget: null        // { rowIndex, colName }
+    };
+
+    // ==================== UTILITIES ====================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const colors = {
+        info: 'bg-slate-900 text-white',
+        success: 'bg-emerald-600 text-white',
+        warning: 'bg-amber-600 text-white',
+        error: 'bg-rose-600 text-white'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-xs font-semibold flex items-center gap-2 transition-all duration-300 ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(8px)';
+        setTimeout(() => el.remove(), 300);
+      }, 3000);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // ==================== SAMPLE DATASET GENERATOR ====================
+    function generateEnterpriseDataset(count = 150) {
+      const headers = ['Invoice_ID', 'Employee_Name', 'Department', 'Email', 'Invoice_Date', 'Amount_USD', 'Tax_Code', 'Status'];
+      const departments = ['Engineering', 'Finance', 'Operations', 'Sales', 'Legal', 'HR'];
+      const firstNames = ['Aarav', 'Priya', 'Rohan', 'Sneha', 'Vikram', 'Ananya', 'Kabir', 'Meera', 'Arjun', 'Divya'];
+      const lastNames = ['Sharma', 'Patel', 'Verma', 'Iyer', 'Nair', 'Gupta', 'Mehta', 'Reddy', 'Joshi', 'Kulkarni'];
+      const statuses = ['Approved', 'Pending', 'Paid'];
+      const rows = [];
+
+      for (let i = 0; i < count; i++) {
+        const fn = firstNames[i % firstNames.length];
+        const ln = lastNames[(i * 3) % lastNames.length];
+        const dept = departments[i % departments.length];
+        let invId = `INV-${String(100001 + i).padStart(6, '0')}`;
+        let empName = `${fn} ${ln}`;
+        let email = `${fn.toLowerCase()}.${ln.toLowerCase()}${i}@acme-corp.com`;
+        let month = String((i % 12) + 1).padStart(2, '0');
+        let day = String((i % 28) + 1).padStart(2, '0');
+        let dateStr = `2026-${month}-${day}`;
+        let amount = (150 + ((i * 73) % 4850) + ((i % 99) / 100)).toFixed(2);
+        let taxCode = `TX-${String(100 + (i % 899))}`;
+        let status = statuses[i % statuses.length];
+
+        // Inject realistic discrepancies at deterministic intervals
+        if (i > 0 && i % 23 === 0) invId = `INV-${String(100001 + (i - 12)).padStart(6, '0')}`; // Duplicate Invoice_ID
+        if (i % 19 === 0) email = ''; // Missing Email
+        if (i % 31 === 0) email = `${fn.toLowerCase()}@invalid-domain`; // Invalid Email format
+        if (i % 29 === 0) amount = '-240.50'; // Negative amount
+        if (i % 47 === 0) amount = 'N/A'; // Non-numeric amount
+        if (i % 37 === 0) dateStr = '2026/99/12'; // Invalid date format
+        if (i % 41 === 0) taxCode = 'BADCODE'; // Regex mismatch
+        if (i % 17 === 0) empName = `  ${empName}  `; // Leading/trailing whitespace
+        if (i % 53 === 0) dept_blank = true;
+
+        rows.push({
+          _id: i,
+          Invoice_ID: invId,
+          Employee_Name: empName,
+          Department: i % 53 === 0 ? '' : dept,
+          Email: email,
+          Invoice_Date: dateStr,
+          Amount_USD: amount,
+          Tax_Code: taxCode,
+          Status: status
+        });
+      }
+
+      const defaultSchema = [
+        { name: 'Invoice_ID', required: true, unique: true, type: 'string', pattern: '^INV-\\d{6}$' },
+        { name: 'Employee_Name', required: true, unique: false, type: 'string', pattern: '' },
+        { name: 'Department', required: true, unique: false, type: 'string', pattern: '' },
+        { name: 'Email', required: true, unique: false, type: 'email', pattern: '' },
+        { name: 'Invoice_Date', required: true, unique: false, type: 'date', pattern: '' },
+        { name: 'Amount_USD', required: true, unique: false, type: 'positive_number', pattern: '' },
+        { name: 'Tax_Code', required: true, unique: false, type: 'string', pattern: '^TX-\\d{3}$' },
+        { name: 'Status', required: true, unique: false, type: 'string', pattern: '' }
+      ];
+
+      return { headers, rows, schema: defaultSchema };
+    }
+
+    // ==================== AUTO-INFER SCHEMA FOR UPLOADED FILES ====================
+    function inferSchema(headers, rows) {
+      const sample = rows.slice(0, 50);
+      const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+
+      return headers.map((col, idx) => {
+        const lower = col.toLowerCase();
+        const nonEmpty = sample.map(r => String(r[col] ?? '').trim()).filter(Boolean);
+        let type = 'string';
+
+        if (lower.includes('email') || (nonEmpty.length && nonEmpty.every(v => emailRe.test(v)))) {
+          type = 'email';
+        } else if (lower.includes('date') || (nonEmpty.length && nonEmpty.every(v => dateRe.test(v)))) {
+          type = 'date';
+        } else if (lower.includes('amount') || lower.includes('price') || lower.includes('salary') || lower.includes('total')) {
+          type = 'positive_number';
+        } else if (nonEmpty.length && nonEmpty.every(v => !isNaN(Number(v)))) {
+          type = 'number';
+        }
+
+        const isIdCol = idx === 0 || lower === 'id' || lower.endsWith('_id') || lower.includes('invoice');
+        return {
+          name: col,
+          required: true,
+          unique: isIdCol,
+          type,
+          pattern: ''
+        };
+      });
+    }
+
+    // ==================== DATA LOADING ====================
+    function loadDataset(fileName, headers, rows, customSchema = null) {
+      state.fileName = fileName;
+      state.headers = headers;
+      // Deep clone so originalRows is strictly immutable
+      state.originalRows = rows.map((r, i) => ({ ...r, _id: i }));
+      state.clonedRows = rows.map((r, i) => ({ ...r, _id: i }));
+      state.modifiedCells.clear();
+      state.schema = customSchema || inferSchema(headers, rows);
+      state.clonePage = 1;
+      state.reportPage = 1;
+      state.origPage = 1;
+      state.cloneSearch = '';
+      document.getElementById('cloneSearch').value = '';
+      document.getElementById('activeFileName').textContent = `Loaded: ${fileName} (${rows.length.toLocaleString()} rows)`;
+
+      runValidation();
+      renderAll();
+    }
+
+    // ==================== O(N) VALIDATION ENGINE ====================
+    function runValidation() {
+      const t0 = performance.now();
+      const rows = state.clonedRows;
+      const schema = state.schema;
+
+      const discrepancies = [];
+      const cellErrorMap = new Map();
+      const errorRowSet = new Set();
+      const summaryByType = { MISSING_DATA: 0, DUPLICATE: 0, FORMAT_ERROR: 0 };
+      const summaryByColumn = {};
+      schema.forEach(s => { summaryByColumn[s.name] = 0; });
+
+      // Pre-compile regexes & initialize duplicate trackers
+      const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      const dateRe = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+      const compiledRules = schema.map(rule => {
+        let regex = null;
+        if (rule.pattern && rule.pattern.trim() !== '') {
+          try { regex = new RegExp(rule.pattern.trim()); } catch (e) { regex = null; }
+        }
+        return {
+          ...rule,
+          regex,
+          seenMap: rule.unique ? new Map() : null
+        };
+      });
+
+      const addError = (rowIdx, excelRow, colName, value, type, message) => {
+        const d = { rowIndex: rowIdx, row: excelRow, column: colName, value, type, message };
+        discrepancies.push(d);
+        summaryByType[type] = (summaryByType[type] || 0) + 1;
+        summaryByColumn[colName] = (summaryByColumn[colName] || 0) + 1;
+        errorRowSet.add(rowIdx);
+        const key = `${rowIdx}:${colName}`;
+        if (!cellErrorMap.has(key)) cellErrorMap.set(key, []);
+        cellErrorMap.get(key).push(d);
+      };
+
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const excelRow = i + 2; // Row 1 is header
+
+        for (let c = 0; c < compiledRules.length; c++) {
+          const rule = compiledRules[c];
+          const rawVal = row[rule.name];
+          const strVal = rawVal === null || rawVal === undefined ? '' : String(rawVal).trim();
+
+          // 1. Missing Data
+          if (rule.required && strVal === '') {
+            addError(i, excelRow, rule.name, rawVal, 'MISSING_DATA', `Required value is missing in "${rule.name}".`);
+            continue;
+          }
+          if (strVal === '') continue;
+
+          // 2. Duplicate Check (O(1))
+          if (rule.unique) {
+            if (rule.seenMap.has(strVal)) {
+              const firstRow = rule.seenMap.get(strVal);
+              addError(i, excelRow, rule.name, strVal, 'DUPLICATE', `Duplicate "${strVal}" (first seen at Excel Row ${firstRow}).`);
+            } else {
+              rule.seenMap.set(strVal, excelRow);
+            }
+          }
+
+          // 3. Type Checks
+          if (rule.type === 'number') {
+            if (isNaN(Number(strVal))) {
+              addError(i, excelRow, rule.name, strVal, 'FORMAT_ERROR', `"${strVal}" is not a valid number.`);
+            }
+          } else if (rule.type === 'positive_number') {
+            const num = Number(strVal);
+            if (isNaN(num) || num <= 0) {
+              addError(i, excelRow, rule.name, strVal, 'FORMAT_ERROR', `"${strVal}" must be a positive number (> 0).`);
+            }
+          } else if (rule.type === 'email') {
+            if (!emailRe.test(strVal)) {
+              addError(i, excelRow, rule.name, strVal, 'FORMAT_ERROR', `"${strVal}" is not a valid email address.`);
+            }
+          } else if (rule.type === 'date') {
+            if (!dateRe.test(strVal)) {
+              addError(i, excelRow, rule.name, strVal, 'FORMAT_ERROR', `"${strVal}" must follow YYYY-MM-DD format.`);
+            }
+          }
+
+          // 4. Custom Regex Check
+          if (rule.regex && !rule.regex.test(strVal)) {
+            addError(i, excelRow, rule.name, strVal, 'FORMAT_ERROR', `"${strVal}" does not match pattern /${rule.pattern}/.`);
+          }
+        }
+      }
+
+      const t1 = performance.now();
+      state.report = {
+        totalRows: rows.length,
+        cleanRows: rows.length - errorRowSet.size,
+        errorCount: discrepancies.length,
+        summaryByType,
+        summaryByColumn,
+        discrepancies,
+        cellErrorMap,
+        errorRowSet,
+        scanTimeMs: Math.max(1, Math.round(t1 - t0))
+      };
+    }
+
+    // ==================== RENDER KPI CARDS ====================
+    function renderKPIs() {
+      const r = state.report;
+      const cleanPct = r.totalRows > 0 ? ((r.cleanRows / r.totalRows) * 100).toFixed(1) : '100.0';
+      document.getElementById('kpiTotalRows').textContent = r.totalRows.toLocaleString();
+      document.getElementById('kpiCleanPct').textContent = `${cleanPct}%`;
+      document.getElementById('kpiTotalErrors').textContent = r.errorCount.toLocaleString();
+      document.getElementById('kpiMissing').textContent = (r.summaryByType.MISSING_DATA || 0).toLocaleString();
+      document.getElementById('kpiDuplicates').textContent = (r.summaryByType.DUPLICATE || 0).toLocaleString();
+      document.getElementById('kpiFormat').textContent = (r.summaryByType.FORMAT_ERROR || 0).toLocaleString();
+      document.getElementById('kpiScanTime').textContent = `${r.scanTimeMs} ms`;
+      document.getElementById('tabReportBadge').textContent = r.errorCount.toLocaleString();
+    }
+
+    // ==================== RENDER TAB 1: CLONED SHEET ====================
+    function getFilteredCloneIndices() {
+      const indices = [];
+      const search = state.cloneSearch.trim().toLowerCase();
+      const rows = state.clonedRows;
+      const errSet = state.report.errorRowSet;
+
+      for (let i = 0; i < rows.length; i++) {
+        if (state.cloneFilter === 'errors' && !errSet.has(i)) continue;
+        if (state.cloneFilter === 'modified') {
+          let hasMod = false;
+          for (const h of state.headers) {
+            if (state.modifiedCells.has(`${rows[i]._id}:${h}`)) { hasMod = true; break; }
+          }
+          if (!hasMod) continue;
+        }
+        if (search) {
+          let matched = false;
+          for (const h of state.headers) {
+            if (String(rows[i][h] ?? '').toLowerCase().includes(search)) { matched = true; break; }
+          }
+          if (!matched) continue;
+        }
+        indices.push(i);
+      }
+      return indices;
+    }
+
+    function renderCloneTable() {
+      const thead = document.getElementById('cloneTableHead');
+      const tbody = document.getElementById('cloneTableBody');
+
+      thead.innerHTML = `
+        <tr>
+          <th class="px-3 py-2.5 text-left font-semibold text-slate-500 bg-slate-50 w-16"># Row</th>
+          ${state.headers.map(h => `<th class="px-3 py-2.5 text-left font-semibold text-slate-700 bg-slate-50 whitespace-nowrap">${escapeHtml(h)}</th>`).join('')}
+        </tr>
+      `;
+
+      const filteredIndices = getFilteredCloneIndices();
+      const total = filteredIndices.length;
+      const totalPages = Math.max(1, Math.ceil(total / state.clonePageSize));
+      if (state.clonePage > totalPages) state.clonePage = totalPages;
+
+      const start = (state.clonePage - 1) * state.clonePageSize;
+      const end = Math.min(start + state.clonePageSize, total);
+      const pageIndices = filteredIndices.slice(start, end);
+
+      if (pageIndices.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="${state.headers.length + 1}" class="px-4 py-10 text-center text-slate-400">No rows match the current filter.</td></tr>`;
+      } else {
+        const frag = document.createDocumentFragment();
+        pageIndices.forEach(rowIdx => {
+          const row = state.clonedRows[rowIdx];
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-50/80 transition-colors';
+
+          // Row Number Cell
+          const tdNum = document.createElement('td');
+          tdNum.className = 'px-3 py-2 font-mono text-slate-400 border-r border-slate-100 select-none';
+          tdNum.textContent = rowIdx + 2;
+          tr.appendChild(tdNum);
+
+          // Data Cells
+          state.headers.forEach(col => {
+            const td = document.createElement('td');
+            const errors = state.report.cellErrorMap.get(`${rowIdx}:${col}`);
+            const isMod = state.modifiedCells.has(`${row._id}:${col}`);
+            const isFlash = state.flashTarget && state.flashTarget.rowIndex === rowIdx && state.flashTarget.colName === col;
+
+            let bgClass = '';
+            if (errors) bgClass = 'bg-rose-50 text-rose-900 ring-1 ring-inset ring-rose-200';
+            else if (isMod) bgClass = 'bg-indigo-50/60 text-indigo-900';
+
+            td.className = `px-3 py-2 whitespace-nowrap cursor-pointer relative group ${bgClass} ${isFlash ? 'cell-flash' : ''}`;
+            td.dataset.rowIdx = rowIdx;
+            td.dataset.col = col;
+            if (errors) {
+              td.title = errors.map(e => `[${e.type}] ${e.message}`).join('\n');
+            }
+
+            const valStr = row[col] === null || row[col] === undefined ? '' : String(row[col]);
+            td.innerHTML = `
+              <div class="flex items-center justify-between gap-2 min-w-[80px]">
+                <span class="${valStr === '' ? 'italic text-slate-400' : ''}">${valStr === '' ? '(empty)' : escapeHtml(valStr)}</span>
+                <span class="flex items-center gap-1 shrink-0">
+                  ${isMod ? '<span class="w-1.5 h-1.5 rounded-full bg-indigo-500" title="Modified"></span>' : ''}
+                  ${errors ? '<span class="w-1.5 h-1.5 rounded-full bg-rose-500" title="Validation Error"></span>' : ''}
+                </span>
+              </div>
+            `;
+
+            td.addEventListener('click', () => startInlineEdit(td, rowIdx, col));
+            tr.appendChild(td);
+          });
+          frag.appendChild(tr);
+        });
+        tbody.innerHTML = '';
+        tbody.appendChild(frag);
+      }
+
+      // Clear flash target after rendering
+      state.flashTarget = null;
+
+      // Update Pagination UI
+      document.getElementById('clonePageInfo').textContent = total === 0
+        ? 'Showing 0 rows'
+        : `Showing ${(start + 1).toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()} rows`;
+      document.getElementById('clonePageNum').textContent = `Page ${state.clonePage} / ${totalPages}`;
+      document.getElementById('clonePrevBtn').disabled = state.clonePage <= 1;
+      document.getElementById('cloneNextBtn').disabled = state.clonePage >= totalPages;
+    }
+
+    function startInlineEdit(td, rowIdx, col) {
+      if (td.querySelector('input')) return;
+      const row = state.clonedRows[rowIdx];
+      const currentVal = row[col] === null || row[col] === undefined ? '' : String(row[col]);
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.value = currentVal;
+      input.className = 'w-full min-w-[110px] px-2 py-1 text-xs bg-white text-slate-900 border-2 border-indigo-500 rounded focus:outline-none shadow-sm';
+
+      td.innerHTML = '';
+      td.appendChild(input);
+      input.focus();
+      input.select();
+
+      const commit = () => {
+        const newVal = input.value;
+        if (newVal !== currentVal) {
+          row[col] = newVal;
+          state.modifiedCells.add(`${row._id}:${col}`);
+          runValidation();
+          renderKPIs();
+          renderCloneTable();
+          renderReportTab();
+          renderOriginalDiff();
+        } else {
+          renderCloneTable();
+        }
+      };
+
+      input.addEventListener('blur', commit);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { input.blur(); }
+        if (e.key === 'Escape') { renderCloneTable(); }
+      });
+    }
+
+    // ==================== RENDER TAB 2: DISCREPANCY REPORT ====================
+    function renderReportTab() {
+      // Column breakdown badges
+      const breakdownEl = document.getElementById('columnBreakdownContainer');
+      const entries = Object.entries(state.report.summaryByColumn);
+      breakdownEl.innerHTML = entries.map(([col, count]) => `
+        <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium ${count > 0 ? 'bg-white border-rose-200 text-slate-800' : 'bg-white border-slate-200 text-slate-400'}">
+          <span>${escapeHtml(col)}</span>
+          <span class="px-1.5 py-0.5 rounded-md font-bold ${count > 0 ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-500'}">${count.toLocaleString()}</span>
+        </div>
+      `).join('');
+
+      // Filter discrepancies
+      const filtered = state.reportFilter === 'ALL'
+        ? state.report.discrepancies
+        : state.report.discrepancies.filter(d => d.type === state.reportFilter);
+
+      document.getElementById('reportCountLabel').textContent = `${filtered.length.toLocaleString()} matching discrepancies`;
+
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / state.reportPageSize));
+      if (state.reportPage > totalPages) state.reportPage = totalPages;
+
+      const start = (state.reportPage - 1) * state.reportPageSize;
+      const end = Math.min(start + state.reportPageSize, total);
+      const pageItems = filtered.slice(start, end);
+
+      const tbody = document.getElementById('reportTableBody');
+      if (pageItems.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-10 text-center text-emerald-600 font-semibold">Zero discrepancies found! Your dataset is clean.</td></tr>`;
+      } else {
+        const badgeStyles = {
+          MISSING_DATA: 'bg-amber-100 text-amber-800',
+          DUPLICATE: 'bg-purple-100 text-purple-800',
+          FORMAT_ERROR: 'bg-rose-100 text-rose-800'
+        };
+        tbody.innerHTML = pageItems.map(d => `
+          <tr class="hover:bg-slate-50">
+            <td class="px-4 py-2.5 font-mono font-semibold text-slate-700">Row ${d.row}</td>
+            <td class="px-4 py-2.5 font-medium text-slate-800">${escapeHtml(d.column)}</td>
+            <td class="px-4 py-2.5">
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeStyles[d.type] || 'bg-slate-100 text-slate-700'}">${d.type}</span>
+            </td>
+            <td class="px-4 py-2.5 font-mono text-slate-600 max-w-[180px] truncate">${d.value === '' || d.value === null || d.value === undefined ? '<span class="italic text-slate-400">(empty)</span>' : escapeHtml(d.value)}</td>
+            <td class="px-4 py-2.5 text-slate-600">${escapeHtml(d.message)}</td>
+            <td class="px-4 py-2.5 text-right">
+              <button onclick="jumpToCell(${d.rowIndex}, '${escapeHtml(d.column).replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-md text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition cursor-pointer">
+                Fix in Sheet &rarr;
+              </button>
+            </td>
+          </tr>
+        `).join('');
+      }
+
+      document.getElementById('reportPageInfo').textContent = total === 0
+        ? 'Showing 0 discrepancies'
+        : `Showing ${(start + 1).toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()} discrepancies`;
+      document.getElementById('reportPageNum').textContent = `Page ${state.reportPage} / ${totalPages}`;
+      document.getElementById('reportPrevBtn').disabled = state.reportPage <= 1;
+      document.getElementById('reportNextBtn').disabled = state.reportPage >= totalPages;
+    }
+
+    window.jumpToCell = function(rowIndex, colName) {
+      // Reset clone filters so the target row is guaranteed visible
+      state.cloneFilter = 'all';
+      state.cloneSearch = '';
+      document.getElementById('cloneSearch').value = '';
+      document.querySelectorAll('.clone-filter-btn').forEach(b => {
+        const active = b.dataset.cloneFilter === 'all';
+        b.className = active
+          ? 'clone-filter-btn px-3 py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-sm cursor-pointer'
+          : 'clone-filter-btn px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 cursor-pointer';
+      });
+
+      state.clonePage = Math.floor(rowIndex / state.clonePageSize) + 1;
+      state.flashTarget = { rowIndex, colName };
+      switchTab('clone');
+      renderCloneTable();
+
+      // Scroll flashed cell into view
+      const targetTd = document.querySelector(`#cloneTableBody td[data-row-idx="${rowIndex}"][data-col="${CSS.escape(colName)}"]`);
+      if (targetTd) {
+        targetTd.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      }
+    };
+
+    // ==================== RENDER TAB 3: ORIGINAL SNAPSHOT ====================
+    function renderOriginalDiff() {
+      const rowsRemoved = Math.max(0, state.originalRows.length - state.clonedRows.length);
+      document.getElementById('diffCellsCount').textContent = state.modifiedCells.size.toLocaleString();
+      document.getElementById('diffRowsRemoved').textContent = rowsRemoved.toLocaleString();
+    }
+
+    function renderOriginalTable() {
+      renderOriginalDiff();
+      const thead = document.getElementById('origTableHead');
+      const tbody = document.getElementById('origTableBody');
+
+      thead.innerHTML = `
+        <tr>
+          <th class="px-3 py-2.5 text-left font-semibold text-slate-500 bg-slate-50 w-16"># Row</th>
+          ${state.headers.map(h => `<th class="px-3 py-2.5 text-left font-semibold text-slate-700 bg-slate-50 whitespace-nowrap">${escapeHtml(h)}</th>`).join('')}
+        </tr>
+      `;
+
+      const total = state.originalRows.length;
+      const totalPages = Math.max(1, Math.ceil(total / state.origPageSize));
+      if (state.origPage > totalPages) state.origPage = totalPages;
+
+      const start = (state.origPage - 1) * state.origPageSize;
+      const end = Math.min(start + state.origPageSize, total);
+      const slice = state.originalRows.slice(start, end);
+
+      tbody.innerHTML = slice.map((row, idx) => `
+        <tr class="hover:bg-slate-50">
+          <td class="px-3 py-2 font-mono text-slate-400 border-r border-slate-100">${start + idx + 2}</td>
+          ${state.headers.map(h => `<td class="px-3 py-2 whitespace-nowrap text-slate-600">${escapeHtml(row[h] ?? '')}</td>`).join('')}
+        </tr>
+      `).join('');
+
+      document.getElementById('origPageInfo').textContent = total === 0
+        ? 'Showing 0 rows'
+        : `Showing ${(start + 1).toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()} rows`;
+      document.getElementById('origPageNum').textContent = `Page ${state.origPage} / ${totalPages}`;
+      document.getElementById('origPrevBtn').disabled = state.origPage <= 1;
+      document.getElementById('origNextBtn').disabled = state.origPage >= totalPages;
+    }
+
+    // ==================== RENDER TAB 4: SCHEMA RULES ====================
+    function renderSchemaTable() {
+      const tbody = document.getElementById('schemaTableBody');
+      tbody.innerHTML = state.schema.map((rule, idx) => `
+        <tr class="hover:bg-slate-50">
+          <td class="px-4 py-3 font-semibold text-slate-800">${escapeHtml(rule.name)}</td>
+          <td class="px-4 py-3 text-center">
+            <input type="checkbox" data-schema-idx="${idx}" data-field="required" ${rule.required ? 'checked' : ''} class="w-4 h-4 text-indigo-600 rounded border-slate-300 cursor-pointer" />
+          </td>
+          <td class="px-4 py-3 text-center">
+            <input type="checkbox" data-schema-idx="${idx}" data-field="unique" ${rule.unique ? 'checked' : ''} class="w-4 h-4 text-indigo-600 rounded border-slate-300 cursor-pointer" />
+          </td>
+          <td class="px-4 py-3">
+            <select data-schema-idx="${idx}" data-field="type" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:ring-2 focus:ring-indigo-500">
+              <option value="string" ${rule.type === 'string' ? 'selected' : ''}>String (Text)</option>
+              <option value="number" ${rule.type === 'number' ? 'selected' : ''}>Number</option>
+              <option value="positive_number" ${rule.type === 'positive_number' ? 'selected' : ''}>Positive Number (&gt; 0)</option>
+              <option value="email" ${rule.type === 'email' ? 'selected' : ''}>Email Address</option>
+              <option value="date" ${rule.type === 'date' ? 'selected' : ''}>Date (YYYY-MM-DD)</option>
+            </select>
+          </td>
+          <td class="px-4 py-3">
+            <input type="text" data-schema-idx="${idx}" data-field="pattern" value="${escapeHtml(rule.pattern)}" placeholder="e.g. ^INV-\\d{6}$" class="w-full max-w-xs px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500" />
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function renderAll() {
+      renderKPIs();
+      renderCloneTable();
+      renderReportTab();
+      renderOriginalTable();
+      renderSchemaTable();
+    }
+
+    // ==================== TAB SWITCHING ====================
+    function switchTab(tabName) {
+      state.activeTab = tabName;
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById(`panel-${tabName}`).classList.remove('hidden');
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        const isActive = btn.dataset.tab === tabName;
+        btn.classList.toggle('border-indigo-600', isActive);
+        btn.classList.toggle('text-indigo-600', isActive);
+        btn.classList.toggle('font-semibold', isActive);
+        btn.classList.toggle('border-transparent', !isActive);
+        btn.classList.toggle('text-slate-600', !isActive);
+      });
+    }
+
+    // ==================== EXCEL GENERATION (3-TAB WORKBOOK) ====================
+    function buildClonedWorkbookArrayBuffer() {
+      const wb = XLSX.utils.book_new();
+
+      // Tab 1: Cloned_Data (strip internal _id)
+      const cleanData = state.clonedRows.map(row => {
+        const obj = {};
+        state.headers.forEach(h => { obj[h] = row[h] ?? ''; });
+        return obj;
+      });
+      const wsData = XLSX.utils.json_to_sheet(cleanData, { header: state.headers });
+      XLSX.utils.book_append_sheet(wb, wsData, 'Cloned_Data');
+
+      // Tab 2: Validation_Summary
+      const r = state.report;
+      const summaryRows = [
+        { Metric: 'Source File', Value: state.fileName },
+        { Metric: 'Total Rows Scanned', Value: r.totalRows },
+        { Metric: 'Clean Rows', Value: r.cleanRows },
+        { Metric: 'Total Discrepancies', Value: r.errorCount },
+        { Metric: 'Missing Data Errors', Value: r.summaryByType.MISSING_DATA || 0 },
+        { Metric: 'Duplicate Errors', Value: r.summaryByType.DUPLICATE || 0 },
+        { Metric: 'Format Errors', Value: r.summaryByType.FORMAT_ERROR || 0 },
+        { Metric: 'Cells Modified in Clone', Value: state.modifiedCells.size },
+        { Metric: 'Scan Execution Time (ms)', Value: r.scanTimeMs }
+      ];
+      const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+      XLSX.utils.book_append_sheet(wb, wsSummary, 'Validation_Summary');
+
+      // Tab 3: Discrepancy_Log
+      const logRows = r.discrepancies.map(d => ({
+        Excel_Row: d.row,
+        Column: d.column,
+        Error_Type: d.type,
+        Current_Value: d.value ?? '',
+        Detailed_Message: d.message
+      }));
+      const wsLog = XLSX.utils.json_to_sheet(
+        logRows.length ? logRows : [{ Status: 'No discrepancies found.' }]
+      );
+      XLSX.utils.book_append_sheet(wb, wsLog, 'Discrepancy_Log');
+
+      return XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    }
+
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    // ==================== WEB CRYPTO API (AES-256-GCM) ====================
+    async function deriveAesKey(passphrase, salt, usage) {
+      const enc = new TextEncoder();
+      const keyMaterial = await crypto.subtle.importKey(
+        'raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey']
+      );
+      return crypto.subtle.deriveKey(
+        { name: 'PBKDF2', salt, iterations: 250000, hash: 'SHA-256' },
+        keyMaterial,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        [usage]
+      );
+    }
+
+    async function encryptArrayBuffer(buffer, passphrase) {
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const key = await deriveAesKey(passphrase, salt, 'encrypt');
+      const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, buffer);
+
+      const packed = new Uint8Array(16 + 12 + ciphertext.byteLength);
+      packed.set(salt, 0);
+      packed.set(iv, 16);
+      packed.set(new Uint8Array(ciphertext), 28);
+      return packed;
+    }
+
+    async function decryptArrayBuffer(packedBytes, passphrase) {
+      if (packedBytes.byteLength < 29) throw new Error('Invalid encrypted file format.');
+      const salt = packedBytes.slice(0, 16);
+      const iv = packedBytes.slice(16, 28);
+      const ciphertext = packedBytes.slice(28);
+      const key = await deriveAesKey(passphrase, salt, 'decrypt');
+      return await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+    }
+
+    // ==================== FILE UPLOAD PARSER ====================
+    function handleUploadedFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const wb = XLSX.read(data, { type: 'array' });
+          const firstSheet = wb.SheetNames[0];
+          const ws = wb.Sheets[firstSheet];
+          const json = XLSX.utils.sheet_to_json(ws, { defval: '' });
+
+          if (!json.length) {
+            showToast('The uploaded sheet appears to be empty.', 'warning');
+            return;
+          }
+          const headers = Object.keys(json[0]);
+          loadDataset(file.name, headers, json);
+          showToast(`Loaded "${file.name}" (${json.length.toLocaleString()} rows) in ${state.report.scanTimeMs} ms`, 'success');
+        } catch (err) {
+          showToast('Failed to parse file. Please upload a valid .xlsx, .xls, or .csv.', 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    // ==================== EVENT LISTENERS ====================
+    document.addEventListener('DOMContentLoaded', () => {
+      // Tab navigation
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      // File upload button & input
+      const fileInput = document.getElementById('fileInput');
+      document.getElementById('btnUpload').addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files[0]) handleUploadedFile(e.target.files[0]);
+        e.target.value = '';
+      });
+
+      // Drag & Drop support
+      const dropOverlay = document.getElementById('dropOverlay');
+      window.addEventListener('dragover', (e) => { e.preventDefault(); dropOverlay.classList.remove('hidden'); });
+      dropOverlay.addEventListener('dragleave', (e) => { if (e.target === dropOverlay) dropOverlay.classList.add('hidden'); });
+      dropOverlay.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropOverlay.classList.add('hidden');
+        if (e.dataTransfer.files[0]) handleUploadedFile(e.dataTransfer.files[0]);
+      });
+
+      // Sample & Stress Test buttons
+      document.getElementById('btnLoadSample').addEventListener('click', () => {
+        const ds = generateEnterpriseDataset(150);
+        loadDataset('Enterprise_Invoices_Sample_150.xlsx', ds.headers, ds.rows, ds.schema);
+        showToast('Loaded 150-row enterprise sample dataset.', 'info');
+      });
+
+      document.getElementById('btnLoadStress').addEventListener('click', () => {
+        const ds = generateEnterpriseDataset(15000);
+        loadDataset('Stress_Test_15000_Rows.xlsx', ds.headers, ds.rows, ds.schema);
+        showToast(`Validated 15,000 rows locally in ${state.report.scanTimeMs} ms!`, 'success');
+      });
+
+      // Clone Filter Pills
+      document.querySelectorAll('.clone-filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.cloneFilter = btn.dataset.cloneFilter;
+          state.clonePage = 1;
+          document.querySelectorAll('.clone-filter-btn').forEach(b => {
+            const active = b === btn;
+            b.className = active
+              ? 'clone-filter-btn px-3 py-1.5 text-xs font-semibold rounded-md bg-white text-slate-900 shadow-sm cursor-pointer'
+              : 'clone-filter-btn px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 cursor-pointer';
+          });
+          renderCloneTable();
+        });
+      });
+
+      // Clone Search
+      document.getElementById('cloneSearch').addEventListener('input', (e) => {
+        state.cloneSearch = e.target.value;
+        state.clonePage = 1;
+        renderCloneTable();
+      });
+
+      // Clone Pagination
+      document.getElementById('clonePageSize').addEventListener('change', (e) => {
+        state.clonePageSize = Number(e.target.value);
+        state.clonePage = 1;
+        renderCloneTable();
+      });
+      document.getElementById('clonePrevBtn').addEventListener('click', () => { state.clonePage--; renderCloneTable(); });
+      document.getElementById('cloneNextBtn').addEventListener('click', () => { state.clonePage++; renderCloneTable(); });
+
+      // Bulk Fix: Trim All Whitespace
+      document.getElementById('btnBulkTrim').addEventListener('click', () => {
+        let count = 0;
+        state.clonedRows.forEach(row => {
+          state.headers.forEach(h => {
+            if (typeof row[h] === 'string' && row[h] !== row[h].trim()) {
+              row[h] = row[h].trim();
+              state.modifiedCells.add(`${row._id}:${h}`);
+              count++;
+            }
+          });
+        });
+        runValidation();
+        renderAll();
+        showToast(count > 0 ? `Trimmed whitespace in ${count.toLocaleString()} cells.` : 'No leading/trailing whitespace found.', 'success');
+      });
+
+      // Bulk Fix: Drop Duplicate Rows (based on unique schema columns)
+      document.getElementById('btnBulkDedup').addEventListener('click', () => {
+        const uniqueCols = state.schema.filter(s => s.unique).map(s => s.name);
+        if (!uniqueCols.length) {
+          showToast('No columns are marked as "Unique" in Schema Rules.', 'warning');
+          return;
+        }
+        const seenSets = uniqueCols.map(() => new Set());
+        const before = state.clonedRows.length;
+        state.clonedRows = state.clonedRows.filter(row => {
+          for (let i = 0; i < uniqueCols.length; i++) {
+            const val = String(row[uniqueCols[i]] ?? '').trim();
+            if (val !== '' && seenSets[i].has(val)) return false;
+          }
+          for (let i = 0; i < uniqueCols.length; i++) {
+            const val = String(row[uniqueCols[i]] ?? '').trim();
+            if (val !== '') seenSets[i].add(val);
+          }
+          return true;
+        });
+        const removed = before - state.clonedRows.length;
+        runValidation();
+        renderAll();
+        showToast(removed > 0 ? `Removed ${removed.toLocaleString()} duplicate rows from clone.` : 'No duplicate rows to remove.', 'success');
+      });
+
+      // Bulk Fix: Revert Clone to Original
+      document.getElementById('btnRevertClone').addEventListener('click', () => {
+        state.clonedRows = state.originalRows.map(r => ({ ...r }));
+        state.modifiedCells.clear();
+        runValidation();
+        renderAll();
+        showToast('Cloned sheet reverted to original snapshot.', 'info');
+      });
+
+      // Report Filter Pills & Pagination
+      document.querySelectorAll('.err-filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.reportFilter = btn.dataset.errFilter;
+          state.reportPage = 1;
+          document.querySelectorAll('.err-filter-btn').forEach(b => {
+            b.classList.remove('ring-2', 'ring-offset-1', 'ring-indigo-500');
+          });
+          btn.classList.add('ring-2', 'ring-offset-1', 'ring-indigo-500');
+          renderReportTab();
+        });
+      });
+      document.getElementById('reportPrevBtn').addEventListener('click', () => { state.reportPage--; renderReportTab(); });
+      document.getElementById('reportNextBtn').addEventListener('click', () => { state.reportPage++; renderReportTab(); });
+
+      // Original Snapshot Pagination
+      document.getElementById('origPrevBtn').addEventListener('click', () => { state.origPage--; renderOriginalTable(); });
+      document.getElementById('origNextBtn').addEventListener('click', () => { state.origPage++; renderOriginalTable(); });
+
+      // Apply Schema Rules
+      document.getElementById('btnApplySchema').addEventListener('click', () => {
+        document.querySelectorAll('#schemaTableBody [data-schema-idx]').forEach(el => {
+          const idx = Number(el.dataset.schemaIdx);
+          const field = el.dataset.field;
+          if (field === 'required' || field === 'unique') {
+            state.schema[idx][field] = el.checked;
+          } else {
+            state.schema[idx][field] = el.value;
+          }
+        });
+        runValidation();
+        renderAll();
+        showToast(`Schema applied & re-validated in ${state.report.scanTimeMs} ms.`, 'success');
+      });
+
+      // Export Cloned Excel (.xlsx)
+      document.getElementById('btnExportXlsx').addEventListener('click', () => {
+        const buffer = buildClonedWorkbookArrayBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const baseName = state.fileName.replace(/\.(xlsx|xls|csv)$/i, '');
+        downloadBlob(blob, `${baseName}_Validated_Clone.xlsx`);
+        showToast('Exported 3-tab Excel workbook (.xlsx).', 'success');
+      });
+
+      // Vault Modal Open/Close & Tabs
+      const vaultModal = document.getElementById('vaultModal');
+      document.getElementById('btnOpenVault').addEventListener('click', () => {
+        vaultModal.classList.remove('hidden');
+        document.getElementById('encryptStatus').classList.add('hidden');
+        document.getElementById('decryptStatus').classList.add('hidden');
+      });
+      document.getElementById('btnCloseVault').addEventListener('click', () => vaultModal.classList.add('hidden'));
+
+      document.querySelectorAll('.vault-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const target = btn.dataset.vaultTab;
+          document.getElementById('vault-encrypt').classList.toggle('hidden', target !== 'encrypt');
+          document.getElementById('vault-decrypt').classList.toggle('hidden', target !== 'decrypt');
+          document.querySelectorAll('.vault-tab-btn').forEach(b => {
+            const active = b === btn;
+            b.classList.toggle('border-indigo-600', active);
+            b.classList.toggle('text-indigo-600', active);
+            b.classList.toggle('border-transparent', !active);
+            b.classList.toggle('text-slate-500', !active);
+          });
+        });
+      });
+
+      // Run Encryption
+      document.getElementById('btnRunEncrypt').addEventListener('click', async () => {
+        const pass = document.getElementById('encryptPassphrase').value;
+        const statusEl = document.getElementById('encryptStatus');
+        if (!pass || pass.length < 4) {
+          statusEl.className = 'text-xs rounded-lg p-3 bg-amber-50 text-amber-800 border border-amber-200';
+          statusEl.textContent = 'Please enter a passphrase (at least 4 characters).';
+          statusEl.classList.remove('hidden');
+          return;
+        }
+        try {
+          statusEl.className = 'text-xs rounded-lg p-3 bg-indigo-50 text-indigo-800 border border-indigo-200';
+          statusEl.textContent = 'Deriving AES-256-GCM key (PBKDF2 250k iterations) & encrypting locally...';
+          statusEl.classList.remove('hidden');
+
+          const xlsxBuffer = buildClonedWorkbookArrayBuffer();
+          const encryptedBytes = await encryptArrayBuffer(xlsxBuffer, pass);
+          const blob = new Blob([encryptedBytes], { type: 'application/octet-stream' });
+          const baseName = state.fileName.replace(/\.(xlsx|xls|csv)$/i, '');
+          downloadBlob(blob, `${baseName}_Validated_Clone.xlsx.enc`);
+
+          statusEl.className = 'text-xs rounded-lg p-3 bg-emerald-50 text-emerald-800 border border-emerald-200';
+          statusEl.textContent = `Success! Encrypted ${(encryptedBytes.byteLength / 1024).toFixed(1)} KB locally and downloaded .xlsx.enc.`;
+        } catch (err) {
+          statusEl.className = 'text-xs rounded-lg p-3 bg-rose-50 text-rose-800 border border-rose-200';
+          statusEl.textContent = `Encryption failed: ${err.message}`;
+        }
+      });
+
+      // Run Decryption
+      document.getElementById('btnRunDecrypt').addEventListener('click', async () => {
+        const file = document.getElementById('decryptFileInput').files[0];
+        const pass = document.getElementById('decryptPassphrase').value;
+        const statusEl = document.getElementById('decryptStatus');
+
+        if (!file || !pass) {
+          statusEl.className = 'text-xs rounded-lg p-3 bg-amber-50 text-amber-800 border border-amber-200';
+          statusEl.textContent = 'Please select a .enc file and enter the decryption passphrase.';
+          statusEl.classList.remove('hidden');
+          return;
+        }
+
+        try {
+          statusEl.className = 'text-xs rounded-lg p-3 bg-indigo-50 text-indigo-800 border border-indigo-200';
+          statusEl.textContent = 'Verifying authentication tag & decrypting locally...';
+          statusEl.classList.remove('hidden');
+
+          const rawBytes = new Uint8Array(await file.arrayBuffer());
+          const decryptedBuffer = await decryptArrayBuffer(rawBytes, pass);
+          const blob = new Blob([decryptedBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+          const outName = file.name.replace(/\.enc$/i, '') || 'Decrypted_Workbook.xlsx';
+          downloadBlob(blob, outName.endsWith('.xlsx') ? outName : `${outName}.xlsx`);
+
+          statusEl.className = 'text-xs rounded-lg p-3 bg-emerald-50 text-emerald-800 border border-emerald-200';
+          statusEl.textContent = 'Decryption successful! Authentic .xlsx file restored and downloaded.';
+        } catch (err) {
+          statusEl.className = 'text-xs rounded-lg p-3 bg-rose-50 text-rose-800 border border-rose-200';
+          statusEl.textContent = 'Decryption failed: Incorrect passphrase or corrupted file.';
+        }
+      });
+
+      // Auto-load 150-row sample dataset on startup
+      const initial = generateEnterpriseDataset(150);
+      loadDataset('Enterprise_Invoices_Sample_150.xlsx', initial.headers, initial.rows, initial.schema);
+    });
+  </script>
+</body>
+</html>
